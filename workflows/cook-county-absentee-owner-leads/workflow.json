@@ -1,0 +1,182 @@
+{
+  "name": "Cook County Absentee Owner Leads (Apify \u2192 Google Sheets)",
+  "nodes": [
+    {
+      "id": "7ac92949-ed5e-40fd-a2a1-3e53295c05a5",
+      "name": "Lead Search Form",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "77a7568f-0327-4b76-a515-a7d2734e1dd3",
+      "parameters": {
+        "formTitle": "Cook County Absentee Owner Leads",
+        "formDescription": "Enter a Cook County (Chicago, IL) ZIP code. The workflow pulls property records, keeps absentee-owned properties and appends them to Google Sheets.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "ZIP code",
+              "placeholder": "60614",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Owner name contains (optional)",
+              "placeholder": "LLC"
+            },
+            {
+              "fieldLabel": "Max properties",
+              "fieldType": "number",
+              "placeholder": "200"
+            }
+          ]
+        },
+        "options": {
+          "respondWithOptions": {
+            "values": {
+              "formSubmittedText": "Done! Your leads are being added to the Google Sheet."
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "66912f90-50c5-4f8b-989f-0badd97d9a7f",
+      "name": "Scrape Cook County Properties (Apify)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/umair.log~cook-county-property-scraper/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  zipCode: String($json[\"ZIP code\"]).trim(),\n  ownerName: $json[\"Owner name contains (optional)\"] || undefined,\n  maxItems: Number($json[\"Max properties\"]) || 200,\n  includeAssessedValues: true,\n  includeLatestSale: true\n}) }}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Apify API (Bearer token)"
+        }
+      }
+    },
+    {
+      "id": "262fdb1c-a048-4e99-9a3b-868c6f2720ef",
+      "name": "Find Absentee Owners",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Keep only absentee-owned properties (owner mailing address differs from the property)\n// and add a rough market-value estimate (Cook County: residential AV = 10% of market value).\nconst clean = (s) => (s ?? '').toString().replace(/\\s+/g, ' ').trim();\nconst houseNo = (s) => (clean(s).match(/^\\d+/) || [''])[0];\nconst zip5 = (s) => clean(s).slice(0, 5);\n\nconst leads = [];\nfor (const item of $input.all()) {\n  const p = item.json;\n  if (!p.pin) continue;\n\n  const ownerAddr = p.ownerAddress || p.taxpayerAddress;\n  const ownerZip = p.ownerZip || p.taxpayerZip;\n  // Absentee = owner's mailing address is a different house number or a different ZIP.\n  const isAbsentee = !!ownerAddr && (\n    houseNo(ownerAddr) !== houseNo(p.propertyAddress) ||\n    (!!ownerZip && zip5(ownerZip) !== zip5(p.propertyZip))\n  );\n  if (!isAbsentee) continue;\n\n  const isResidential = /^2/.test(p.propertyClass || '');\n  const av = p.assessedTotalCertified ?? p.assessedTotalMailed;\n\n  leads.push({\n    json: {\n      PIN: p.pinFormatted,\n      'Property Address': p.propertyAddress,\n      City: p.propertyCity,\n      ZIP: p.propertyZip,\n      'Owner Name': clean(p.ownerName || p.taxpayerName),\n      'Mailing Address': clean(ownerAddr),\n      'Mailing City': clean(p.ownerCity || p.taxpayerCity),\n      'Mailing State': clean(p.ownerState || p.taxpayerState),\n      'Mailing ZIP': zip5(ownerZip),\n      'Out of State Owner': clean(p.ownerState || p.taxpayerState || 'IL') !== 'IL',\n      'Property Class': p.propertyClass,\n      'Assessed Value': av ?? '',\n      'Est. Market Value': isResidential && av ? av * 10 : '',\n      'Last Sale Date': p.lastSaleDate || '',\n      'Last Sale Price': p.lastSalePrice ?? '',\n      'Assessor Link': p.assessorUrl,\n    },\n  });\n}\n\nreturn leads;\n"
+      }
+    },
+    {
+      "id": "7b79dfae-fdae-4b22-92f4-ff750f3e68a0",
+      "name": "Append Leads to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Cook County Leads"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Sheet1"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "schema": []
+        },
+        "options": {
+          "handlingExtraData": "insertInNewColumn"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "1550b538-443f-44bf-bf7d-4cf5643d46f9",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -300
+      ],
+      "parameters": {
+        "width": 900,
+        "height": 260,
+        "color": 5,
+        "content": "## Cook County Absentee Owner Leads\nForm \u2192 Apify **Cook County Property Records Scraper** \u2192 keep absentee owners \u2192 Google Sheets.\n\n**Setup (2 min)**\n1. **Apify node:** create a *Header Auth* credential \u2014 Name `Authorization`, Value `Bearer <YOUR_APIFY_TOKEN>` (Apify Console \u2192 Settings \u2192 API & Integrations).\n2. **Google Sheets node:** connect your Google account and paste your sheet URL.\n3. Activate the workflow and open the form URL.\n\nScraper: https://apify.com/umair.log/cook-county-property-scraper"
+      }
+    }
+  ],
+  "connections": {
+    "Lead Search Form": {
+      "main": [
+        [
+          {
+            "node": "Scrape Cook County Properties (Apify)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scrape Cook County Properties (Apify)": {
+      "main": [
+        [
+          {
+            "node": "Find Absentee Owners",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Absentee Owners": {
+      "main": [
+        [
+          {
+            "node": "Append Leads to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false,
+  "tags": []
+}
