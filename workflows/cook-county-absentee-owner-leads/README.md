@@ -28,7 +28,7 @@ In a test on ZIP `60614` (Lincoln Park), 1,000 properties produced 491 absentee-
 
 ## Cost
 
-The scraper is pay-per-result, **$1.50 per 1,000 properties**. A 200-property ZIP search costs about $0.30. The workflow itself has no other paid steps.
+The scraper is pay-per-result, **$1.80 per 1,000 properties**. A 200-property ZIP search costs about $0.36. The workflow itself has no other paid steps.
 
 ## Customize
 

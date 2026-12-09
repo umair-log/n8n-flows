@@ -1,0 +1,218 @@
+{
+  "name": "Harris County Absentee Owner Leads (Apify \u2192 Google Sheets)",
+  "nodes": [
+    {
+      "id": "6ec5ee39-706e-52de-a6e6-228bcb0aa7f7",
+      "name": "Lead Search Form",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "81425e08-a072-5d68-81c1-6e805c1850fa",
+      "parameters": {
+        "formTitle": "Harris County Absentee Owner Leads",
+        "formDescription": "Enter one or more Harris County (Houston, TX) ZIP codes. The workflow pulls absentee or out-of-state owned properties and appends them to Google Sheets.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "ZIP codes",
+              "placeholder": "77008, 77019",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Lead type",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Absentee owners"
+                  },
+                  {
+                    "option": "Out-of-state owners"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Property type",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Single-family"
+                  },
+                  {
+                    "option": "Condo / townhome"
+                  },
+                  {
+                    "option": "Multi-family"
+                  },
+                  {
+                    "option": "All types"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Owner name contains (optional)",
+              "placeholder": "LLC"
+            },
+            {
+              "fieldLabel": "Max properties",
+              "fieldType": "number",
+              "placeholder": "200"
+            }
+          ]
+        },
+        "options": {
+          "respondWithOptions": {
+            "values": {
+              "formSubmittedText": "Done! Your leads are being added to the Google Sheet."
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "5af85b12-327a-5ea0-a89c-eae777e185ce",
+      "name": "Scrape Harris County Properties (Apify)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/umair.log~harris-county-property-scraper/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  zipCodes: (String($json[\"ZIP codes\"] || \"\").split(/[\\s,]+/).filter(Boolean).length ? String($json[\"ZIP codes\"] || \"\").split(/[\\s,]+/).filter(Boolean) : undefined),\n  absenteeOwnersOnly: $json[\"Lead type\"] === \"Absentee owners\",\n  outOfStateOwnersOnly: $json[\"Lead type\"] === \"Out-of-state owners\",\n  propertyTypes: ({\"Single-family\": [\"SINGLE_FAMILY\"], \"Condo / townhome\": [\"CONDO_TOWNHOME\"], \"Multi-family\": [\"MULTI_FAMILY\"]})[$json[\"Property type\"]],\n  ownerName: ($json[\"Owner name contains (optional)\"] || undefined),\n  maxItems: (Number($json[\"Max properties\"]) || 200)\n}) }}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Apify API (Bearer token)"
+        }
+      }
+    },
+    {
+      "id": "0de740ac-6a82-5e4e-81ab-d210788c981c",
+      "name": "Format Leads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Turn each property from the Harris County Property Scraper into a clean Google Sheets row.\n// Filtering already happened inside the scraper (see the HTTP node body).\nconst clean = (s) => (s ?? '').toString().replace(/\\s+/g, ' ').trim();\nconst yearsSince = (d) => (d ? Math.floor((Date.now() - new Date(d).getTime()) / 31557600000) : '');\n\nconst leads = [];\nfor (const item of $input.all()) {\n  const p = item.json;\n  if (!p.accountNumber) continue;\n  leads.push({\n    json: {\n      \"Account\": p.accountNumber,\n      \"Property Address\": clean(p.propertyAddress),\n      \"City\": clean(p.propertyCity),\n      \"ZIP\": p.propertyZip,\n      \"Owner Name\": clean(p.ownerName),\n      \"Owner Name 2\": clean(p.ownerName2),\n      \"Mailing Address\": clean(p.mailingAddress),\n      \"Mailing City\": clean(p.mailingCity),\n      \"Mailing State\": clean(p.mailingState),\n      \"Mailing ZIP\": clean(p.mailingZip),\n      \"Out of State Owner\": !!p.isOutOfStateOwner,\n      \"Property Type\": p.propertyType,\n      \"Market Value\": p.marketValue ?? \"\",\n      \"Owner Since\": p.ownerSince || \"\",\n      \"Years Owned\": yearsSince(p.ownerSince),\n    },\n  });\n}\n\nreturn leads;\n"
+      }
+    },
+    {
+      "id": "a563c59b-cc4b-5be5-9bef-5ac759678a3e",
+      "name": "Append Leads to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Harris County Leads"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Sheet1"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "schema": []
+        },
+        "options": {
+          "handlingExtraData": "insertInNewColumn"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "60c3a028-0725-589e-a752-cfc0f0928810",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -300
+      ],
+      "parameters": {
+        "width": 900,
+        "height": 260,
+        "color": 5,
+        "content": "## Harris County Absentee Owner Leads\nForm \u2192 Apify **Harris County Property Scraper** \u2192 format rows \u2192 Google Sheets.\n\n**Setup (2 min)**\n1. **Apify node:** create a *Header Auth* credential \u2014 Name `Authorization`, Value `Bearer <YOUR_APIFY_TOKEN>` (Apify Console \u2192 Settings \u2192 API & Integrations).\n2. **Google Sheets node:** connect your Google account and paste your sheet URL.\n3. Activate the workflow and open the form URL.\n\nScraper: https://apify.com/umair.log/harris-county-property-scraper"
+      }
+    }
+  ],
+  "connections": {
+    "Lead Search Form": {
+      "main": [
+        [
+          {
+            "node": "Scrape Harris County Properties (Apify)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scrape Harris County Properties (Apify)": {
+      "main": [
+        [
+          {
+            "node": "Format Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Leads": {
+      "main": [
+        [
+          {
+            "node": "Append Leads to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false,
+  "tags": []
+}

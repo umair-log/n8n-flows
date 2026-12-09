@@ -1,0 +1,203 @@
+{
+  "name": "Baltimore Vacant Property Leads (Apify \u2192 Google Sheets)",
+  "nodes": [
+    {
+      "id": "311851f4-9cf6-568b-9a76-7e401c3c0111",
+      "name": "Lead Search Form",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "4a37b8f5-f854-539f-a393-415d1ce60f41",
+      "parameters": {
+        "formTitle": "Baltimore Vacant Property Leads",
+        "formDescription": "Enter Baltimore City ZIP codes and/or a neighborhood. The workflow pulls privately owned vacant buildings, vacant lots or rentals and appends them to Google Sheets.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "ZIP codes",
+              "placeholder": "21217, 21223"
+            },
+            {
+              "fieldLabel": "Neighborhood (optional)",
+              "placeholder": "Sandtown-Winchester"
+            },
+            {
+              "fieldLabel": "Lead type",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Vacant buildings (city vacant notice)"
+                  },
+                  {
+                    "option": "Vacant lots"
+                  },
+                  {
+                    "option": "Rentals (no homestead)"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Owner name contains (optional)",
+              "placeholder": "LLC"
+            },
+            {
+              "fieldLabel": "Max properties",
+              "fieldType": "number",
+              "placeholder": "200"
+            }
+          ]
+        },
+        "options": {
+          "respondWithOptions": {
+            "values": {
+              "formSubmittedText": "Done! Your leads are being added to the Google Sheet."
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "63396580-4cc7-5835-ad20-d9b63f48d008",
+      "name": "Scrape Baltimore Properties (Apify)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/umair.log~baltimore-property-scraper/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  zipCodes: (String($json[\"ZIP codes\"] || \"\").split(/[\\s,]+/).filter(Boolean).length ? String($json[\"ZIP codes\"] || \"\").split(/[\\s,]+/).filter(Boolean) : undefined),\n  neighborhood: (String($json[\"Neighborhood (optional)\"] || \"\").trim() || undefined),\n  privatelyOwnedOnly: true,\n  vacantBuildingsOnly: $json[\"Lead type\"] === \"Vacant buildings (city vacant notice)\",\n  vacantLotsOnly: $json[\"Lead type\"] === \"Vacant lots\",\n  occupancy: ($json[\"Lead type\"] === \"Rentals (no homestead)\" ? \"NOT_OWNER_OCCUPIED\" : undefined),\n  ownerName: ($json[\"Owner name contains (optional)\"] || undefined),\n  maxItems: (Number($json[\"Max properties\"]) || 200)\n}) }}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Apify API (Bearer token)"
+        }
+      }
+    },
+    {
+      "id": "d7af4ecd-b55b-5a7e-b1d1-6ad239a7b6da",
+      "name": "Format Leads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Turn each property from the Baltimore Property Scraper into a clean Google Sheets row.\n// Filtering already happened inside the scraper (see the HTTP node body).\nconst clean = (s) => (s ?? '').toString().replace(/\\s+/g, ' ').trim();\nconst yearsSince = (d) => (d ? Math.floor((Date.now() - new Date(d).getTime()) / 31557600000) : '');\n\nconst leads = [];\nfor (const item of $input.all()) {\n  const p = item.json;\n  if (!p.blockLot) continue;\n  leads.push({\n    json: {\n      \"Block / Lot\": p.blockLot,\n      \"Property Address\": clean(p.propertyAddress),\n      \"ZIP\": p.propertyZip,\n      \"Neighborhood\": p.neighborhood || \"\",\n      \"Owner Name\": clean(p.ownerName),\n      \"Mailing Address\": clean(p.mailingAddress),\n      \"Mailing State\": clean(p.mailingState),\n      \"Mailing ZIP\": clean(p.mailingZip),\n      \"Full Mailing Address\": clean(p.mailingAddressFull),\n      \"Owner Occupied\": !!p.isOwnerOccupied,\n      \"Out of State Owner\": !!p.isOutOfStateOwner,\n      \"Vacant Building Notice\": !!p.hasVacantBuildingNotice,\n      \"Vacant Lot\": !!p.isVacantLot,\n      \"Use\": p.propertyUse || \"\",\n      \"Year Built\": p.yearBuilt ?? \"\",\n      \"Assessed Value\": p.assessedValue ?? \"\",\n      \"Annual Property Tax\": p.annualPropertyTax ?? \"\",\n      \"Last Sale Date\": p.lastSaleDate || \"\",\n      \"Last Sale Price\": p.lastSalePrice ?? \"\",\n      \"Years Owned\": yearsSince(p.lastSaleDate),\n    },\n  });\n}\n\nreturn leads;\n"
+      }
+    },
+    {
+      "id": "b479e3cb-2e3e-5f14-8540-d3a7c68bbf0f",
+      "name": "Append Leads to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Baltimore Leads"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Sheet1"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "schema": []
+        },
+        "options": {
+          "handlingExtraData": "insertInNewColumn"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "dbbbf3f8-8311-5f59-b398-01163cdabf7f",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -300
+      ],
+      "parameters": {
+        "width": 900,
+        "height": 260,
+        "color": 5,
+        "content": "## Baltimore Vacant Property Leads\nForm \u2192 Apify **Baltimore Property Scraper** \u2192 format rows \u2192 Google Sheets.\n\n**Setup (2 min)**\n1. **Apify node:** create a *Header Auth* credential \u2014 Name `Authorization`, Value `Bearer <YOUR_APIFY_TOKEN>` (Apify Console \u2192 Settings \u2192 API & Integrations).\n2. **Google Sheets node:** connect your Google account and paste your sheet URL.\n3. Activate the workflow and open the form URL.\n\nScraper: https://apify.com/umair.log/baltimore-property-scraper"
+      }
+    }
+  ],
+  "connections": {
+    "Lead Search Form": {
+      "main": [
+        [
+          {
+            "node": "Scrape Baltimore Properties (Apify)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scrape Baltimore Properties (Apify)": {
+      "main": [
+        [
+          {
+            "node": "Format Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Leads": {
+      "main": [
+        [
+          {
+            "node": "Append Leads to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false,
+  "tags": []
+}
